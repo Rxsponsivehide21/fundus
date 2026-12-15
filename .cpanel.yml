@@ -1,5 +1,5 @@
 ---
 deployment:
   tasks:
-    - /bin/mkdir -p "$HOME/fundusec.com"
-    - /bin/cp -R fundus_site/dist/. "$HOME/fundusec.com/"
+    - /bin/mkdir -p "$HOME/public_html"
+    - /bin/cp -R fundus_site/dist/. "$HOME/public_html/"
