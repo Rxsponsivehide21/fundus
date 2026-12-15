@@ -3,9 +3,39 @@ import { Hono } from "npm:hono";
 import { cors } from "npm:hono/cors";
 import { logger } from "npm:hono/logger";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import * as kv from "./kv_store.tsx";
 
 const app = new Hono();
+
+// Keep the dashboard-deployable function self-contained. The service-role key
+// is read from Supabase's Edge Function environment and is never sent to the browser.
+const kvClient = () => {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error("Supabase server configuration is incomplete");
+  }
+  return createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+};
+
+const kv = {
+  async get(key: string): Promise<any> {
+    const { data, error } = await kvClient()
+      .from("kv_store_3f69e9c8")
+      .select("value")
+      .eq("key", key)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data?.value;
+  },
+  async set(key: string, value: any): Promise<void> {
+    const { error } = await kvClient()
+      .from("kv_store_3f69e9c8")
+      .upsert({ key, value });
+    if (error) throw new Error(error.message);
+  },
+};
 
 app.use('*', logger(console.log));
 app.use("/*", cors({
@@ -103,15 +133,13 @@ app.post("/make-server-3f69e9c8/chat/send", async (c) => {
       await kv.set(sessionsKey, sessionList);
     }
 
-    // Mark session as pending (user sent message, waiting for agent)
-    if (sender === "user") {
-      const pendingKey = "chat:pending";
-      const pending = await kv.get(pendingKey) as string[] | null;
-      const pendingList = Array.isArray(pending) ? pending : [];
-      if (!pendingList.includes(userEmail)) {
-        pendingList.push(userEmail);
-        await kv.set(pendingKey, pendingList);
-      }
+    // Mark session as pending (user sent message, waiting for agent).
+    const pendingKey = "chat:pending";
+    const pending = await kv.get(pendingKey) as string[] | null;
+    const pendingList = Array.isArray(pending) ? pending : [];
+    if (!pendingList.includes(userEmail)) {
+      pendingList.push(userEmail);
+      await kv.set(pendingKey, pendingList);
     }
 
     return c.json({ ok: true, message });
