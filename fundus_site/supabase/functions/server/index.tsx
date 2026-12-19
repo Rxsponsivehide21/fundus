@@ -49,6 +49,11 @@ app.use("/*", cors({
 app.get("/make-server-3f69e9c8/health", (c) => c.json({ status: "ok" }));
 
 type AuthUser = { id: string; email?: string };
+type ChatContext = {
+  channel?: "support" | "sales";
+  challenge?: string;
+  paymentMethod?: string;
+};
 
 async function getCaller(request: Request): Promise<AuthUser | null> {
   const authorization = request.headers.get("Authorization");
@@ -90,6 +95,45 @@ async function requireAdmin(c: any): Promise<AuthUser | Response> {
   return user;
 }
 
+function normalizeContext(value: unknown): ChatContext {
+  if (!value || typeof value !== "object") return {};
+  const input = value as Record<string, unknown>;
+  const context: ChatContext = {};
+  if (input.channel === "support" || input.channel === "sales") context.channel = input.channel;
+  if (typeof input.challenge === "string" && input.challenge.trim()) {
+    context.challenge = input.challenge.trim().slice(0, 240);
+  }
+  if (typeof input.paymentMethod === "string" && input.paymentMethod.trim()) {
+    context.paymentMethod = input.paymentMethod.trim().slice(0, 120);
+  }
+  return context;
+}
+
+async function appendChatMessage(
+  userEmail: string,
+  message: {
+    text: string;
+    sender: "user" | "agent";
+    context?: ChatContext;
+    agentType?: "admin" | "ai";
+  },
+) {
+  const sessionKey = `chat:${userEmail}`;
+  const existing = await kv.get(sessionKey) as any[] | null;
+  const messages = Array.isArray(existing) ? existing : [];
+  const nextMessage = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    text: message.text,
+    sender: message.sender,
+    timestamp: new Date().toISOString(),
+    ...(message.context ? { context: message.context } : {}),
+    ...(message.agentType ? { agentType: message.agentType } : {}),
+  };
+  messages.push(nextMessage);
+  await kv.set(sessionKey, messages);
+  return nextMessage;
+}
+
 app.get("/make-server-3f69e9c8/admin/access", async (c) => {
   try {
     const authorization = await requireAdmin(c);
@@ -106,23 +150,16 @@ app.post("/make-server-3f69e9c8/chat/send", async (c) => {
   try {
     const user = await getCaller(c.req.raw);
     if (!user) return c.json({ error: "Authentication required" }, 401);
-    const { text } = await c.req.json();
+    const { text, context } = await c.req.json();
     if (typeof text !== "string" || !text.trim()) return c.json({ error: "Message text is required" }, 400);
     if (text.length > 4000) return c.json({ error: "Message is too long" }, 413);
     const userEmail = user.email!.toLowerCase();
 
-    const sessionKey = `chat:${userEmail}`;
-    const existing = await kv.get(sessionKey) as any[] | null;
-    const messages = Array.isArray(existing) ? existing : [];
-
-    const message = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    const message = await appendChatMessage(userEmail, {
       text: text.trim(),
       sender: "user",
-      timestamp: new Date().toISOString(),
-    };
-    messages.push(message);
-    await kv.set(sessionKey, messages);
+      context: normalizeContext(context),
+    });
 
     // Track active sessions
     const sessionsKey = "chat:sessions";
@@ -145,6 +182,71 @@ app.post("/make-server-3f69e9c8/chat/send", async (c) => {
     return c.json({ ok: true, message });
   } catch (e) {
     console.log("Error in /chat/send:", e);
+    return c.json({ error: String(e) }, 500);
+  }
+});
+
+// Generate a live AI response and store it in the same conversation as the
+// customer message so administrators can see both sides.
+app.post("/make-server-3f69e9c8/chat/ai", async (c) => {
+  try {
+    const user = await getCaller(c.req.raw);
+    if (!user) return c.json({ error: "Authentication required" }, 401);
+    const { text, context } = await c.req.json();
+    if (typeof text !== "string" || !text.trim()) return c.json({ error: "Message text is required" }, 400);
+    if (text.length > 4000) return c.json({ error: "Message is too long" }, 413);
+
+    const apiKey = Deno.env.get("OPENAI_API_KEY");
+    if (!apiKey) return c.json({ error: "Live AI is not configured" }, 503);
+
+    const normalizedContext = normalizeContext(context);
+    const promptContext = [
+      normalizedContext.challenge ? `Challenge: ${normalizedContext.challenge}` : "",
+      normalizedContext.paymentMethod ? `Preferred payment method: ${normalizedContext.paymentMethod}` : "",
+    ].filter(Boolean).join("\n");
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: Deno.env.get("OPENAI_MODEL") ?? "gpt-4o-mini",
+        temperature: 0.3,
+        max_tokens: 300,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are the live FundusEC sales assistant. Be concise, accurate, and helpful. " +
+              "Explain the challenge and payment process without promising outcomes or claiming a payment is complete. " +
+              "If the customer needs account-specific help, say a sales administrator will reply.",
+          },
+          ...(promptContext ? [{ role: "system", content: promptContext }] : []),
+          { role: "user", content: text.trim() },
+        ],
+      }),
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      console.error("OpenAI request failed:", response.status, detail);
+      return c.json({ error: "Live AI request failed" }, 502);
+    }
+    const result = await response.json();
+    const answer = result?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) {
+      return c.json({ error: "Live AI returned an empty response" }, 502);
+    }
+
+    const message = await appendChatMessage(user.email!.toLowerCase(), {
+      text: answer.trim(),
+      sender: "agent",
+      context: normalizedContext,
+      agentType: "ai",
+    });
+    return c.json({ ok: true, message });
+  } catch (e) {
+    console.error("Error in /chat/ai:", e);
     return c.json({ error: String(e) }, 500);
   }
 });
@@ -209,18 +311,11 @@ app.post("/make-server-3f69e9c8/chat/reply", async (c) => {
     if (text.length > 4000) return c.json({ error: "Message is too long" }, 413);
     const targetEmail = userEmail.toLowerCase();
 
-    const sessionKey = `chat:${targetEmail}`;
-    const existing = await kv.get(sessionKey) as any[] | null;
-    const messages = Array.isArray(existing) ? existing : [];
-
-    const message = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    const message = await appendChatMessage(targetEmail, {
       text: text.trim(),
       sender: "agent",
-      timestamp: new Date().toISOString(),
-    };
-    messages.push(message);
-    await kv.set(sessionKey, messages);
+      agentType: "admin",
+    });
 
     // Clear pending for this session
     const pending = await kv.get("chat:pending") as string[] | null;

@@ -1,12 +1,13 @@
 import { Check, Flame } from 'lucide-react';
 import { motion } from 'motion/react';
+import { ChallengePlan } from './ChallengeDetailsModal';
 
 interface PricingProps {
-  onGetStartedClick: () => void;
+  onPlanStart: (plan: ChallengePlan) => void;
 }
 
-export function Pricing({ onGetStartedClick }: PricingProps) {
-  const plans = [
+export function Pricing({ onPlanStart }: PricingProps) {
+  const plans: ChallengePlan[] = [
     { name: '$10K', fullName: '$10,000 Account', price: '155', balance: '$10,000', profitSplit: '80%', popular: false },
     { name: '$25K', fullName: '$25,000 Account', price: '275', balance: '$25,000', profitSplit: '80%', popular: false },
     { name: '$50K', fullName: '$50,000 Account', price: '425', balance: '$50,000', profitSplit: '80%', popular: true },
@@ -139,7 +140,7 @@ export function Pricing({ onGetStartedClick }: PricingProps) {
                 </div>
 
                 <button
-                  onClick={onGetStartedClick}
+                  onClick={() => onPlanStart(plan)}
                   className="w-full py-3.5 rounded-xl font-semibold transition-all duration-200 relative overflow-hidden"
                   style={
                     plan.popular

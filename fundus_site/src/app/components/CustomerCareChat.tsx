@@ -21,23 +21,34 @@ interface Message {
   text: string;
   sender: 'user' | 'agent';
   timestamp: string;
+  agentType?: 'admin' | 'ai';
+  context?: ChatContext;
+}
+
+export interface ChatContext {
+  channel: 'support' | 'sales';
+  challenge?: string;
+  paymentMethod?: string;
 }
 
 interface Props {
   isOpen: boolean;
   onClose: () => void;
   userEmail?: string;
+  context?: ChatContext;
 }
 
-export function CustomerCareChat({ isOpen, onClose, userEmail }: Props) {
+export function CustomerCareChat({ isOpen, onClose, userEmail, context = { channel: 'support' } }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  const scrollBottom = () => bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  useEffect(scrollBottom, [messages]);
+  const scrollBottom = () => {
+    bottomRef.current?.scrollIntoView({ behavior: 'auto' });
+  };
+  useEffect(scrollBottom, [messages.length]);
 
   const fetchMessages = useCallback(async () => {
     if (!userEmail) return;
@@ -46,7 +57,20 @@ export function CustomerCareChat({ isOpen, onClose, userEmail }: Props) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (Array.isArray(data.messages)) {
-        setMessages(data.messages);
+        // Polling should not trigger a render/scroll when nothing changed.
+        setMessages((previous) => {
+          const next = data.messages as Message[];
+          if (
+            previous.length === next.length &&
+            previous.every((message, index) => {
+              const incoming = next[index];
+              return message.id === incoming.id && message.text === incoming.text && message.sender === incoming.sender && message.timestamp === incoming.timestamp;
+            })
+          ) {
+            return previous;
+          }
+          return next;
+        });
         setError(null);
       }
     } catch (e) {
@@ -82,18 +106,40 @@ export function CustomerCareChat({ isOpen, onClose, userEmail }: Props) {
     };
     setMessages((prev) => [...prev, optimistic]);
 
+    let messageSent = false;
     try {
       const res = await fetch(`${BASE}/chat/send`, {
         method: 'POST',
         headers: await getAuthHeaders(),
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, context }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      messageSent = true;
       await fetchMessages(); // Sync with server (removes optimistic, gets real)
+      if (context.channel === 'sales') {
+        try {
+          const aiResponse = await fetch(`${BASE}/chat/ai`, {
+            method: 'POST',
+            headers: await getAuthHeaders(),
+            body: JSON.stringify({ text, context }),
+          });
+          if (!aiResponse.ok) {
+            console.warn('[Chat] AI assistant unavailable:', aiResponse.status);
+            setError('Your sales message was sent. The live AI assistant is temporarily unavailable.');
+          } else {
+            await fetchMessages();
+          }
+        } catch (aiError) {
+          console.warn('[Chat] AI assistant request failed:', aiError);
+          setError('Your sales message was sent. The live AI assistant is temporarily unavailable.');
+        }
+      }
     } catch (e) {
       console.error('[Chat] send error:', e);
-      setError('Failed to send message. Please try again.');
-      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setError(messageSent
+        ? 'Your message was sent, but the conversation could not refresh.'
+        : 'Failed to send message. Please try again.');
+      if (!messageSent) setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
     } finally {
       setSending(false);
     }
@@ -125,10 +171,14 @@ export function CustomerCareChat({ isOpen, onClose, userEmail }: Props) {
             <MessageCircle size={15} className="text-white" />
           </div>
           <div>
-            <div className="text-white text-sm font-semibold">FundusEC Support</div>
+            <div className="text-white text-sm font-semibold">
+              {context.channel === 'sales' ? 'Chat with Sales' : 'FundusEC Support'}
+            </div>
             <div className="flex items-center gap-1.5">
               <div className="w-1.5 h-1.5 rounded-full bg-green-300 animate-pulse" />
-              <span className="text-white/80 text-xs">Live — we reply fast</span>
+              <span className="text-white/80 text-xs">
+                {context.channel === 'sales' ? 'Sales team · live AI' : 'Live — we reply fast'}
+              </span>
             </div>
           </div>
         </div>
@@ -149,13 +199,25 @@ export function CustomerCareChat({ isOpen, onClose, userEmail }: Props) {
           </span>
         </div>
 
+        {context.channel === 'sales' && (
+          <div
+            className="rounded-xl px-3 py-2.5 text-xs text-gray-300"
+            style={{ background: 'rgba(255,255,255,.045)', border: '1px solid rgba(255,255,255,.07)' }}
+          >
+            <div className="font-medium text-white">{context.challenge}</div>
+            <div className="text-gray-500 mt-1">Preferred payment: {context.paymentMethod}</div>
+          </div>
+        )}
+
         {messages.length === 0 && !error && (
           <div className="flex justify-start">
             <div
               className="max-w-[80%] px-3.5 py-2.5 rounded-2xl text-sm text-gray-300"
               style={{ background: 'rgba(255,255,255,0.08)', borderBottomLeftRadius: '4px' }}
             >
-              Hi! Welcome to FundusEC. How can we help you today?
+              {context.channel === 'sales'
+                ? 'Hi! Tell us what you would like to know about your challenge.'
+                : 'Hi! Welcome to FundusEC. How can we help you today?'}
             </div>
           </div>
         )}
@@ -183,7 +245,7 @@ export function CustomerCareChat({ isOpen, onClose, userEmail }: Props) {
                 {msg.text}
               </div>
               <div className={`text-xs text-gray-600 mt-1 ${msg.sender === 'user' ? 'text-right' : 'text-left'}`}>
-                {fmt(msg.timestamp)}
+                {msg.agentType === 'ai' ? 'Live AI' : msg.sender === 'agent' ? 'Sales team' : 'You'} · {fmt(msg.timestamp)}
               </div>
             </div>
           </div>

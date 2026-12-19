@@ -15,6 +15,13 @@ import { SEO } from './components/SEO';
 import { supabase } from '../lib/supabase';
 import { projectId, publicAnonKey } from '/utils/supabase/info';
 import { Toaster } from 'sonner';
+import { ChallengeDetailsModal, ChallengePlan } from './components/ChallengeDetailsModal';
+
+interface ChatContext {
+  channel: 'support' | 'sales';
+  challenge?: string;
+  paymentMethod?: string;
+}
 
 export default function App() {
   const [isRegisterOpen, setIsRegisterOpen] = useState(false);
@@ -24,6 +31,10 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [roleCheckFailed, setRoleCheckFailed] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState<ChallengePlan | null>(null);
+  const [isChallengeDetailsOpen, setIsChallengeDetailsOpen] = useState(false);
+  const [chatContext, setChatContext] = useState<ChatContext>({ channel: 'support' });
+  const [pendingSalesContext, setPendingSalesContext] = useState<ChatContext | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -48,7 +59,9 @@ export default function App() {
       }
     };
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setAuthReady(false);
+      // Auth events also fire for token refreshes. Do not blank/remount the
+      // application for those events: the chat calls getSession() when it
+      // opens and while it polls, so doing that resets the whole conversation.
       setUser(session?.user ?? null);
       void verifyAdmin(session?.access_token).finally(() => {
         if (active) setAuthReady(true);
@@ -88,6 +101,36 @@ export default function App() {
     if (user) setIsChatOpen(true);
     else setIsRegisterOpen(true);
   };
+
+  const handlePlanStart = (plan: ChallengePlan) => {
+    setSelectedPlan(plan);
+    setIsChallengeDetailsOpen(true);
+  };
+
+  const handleChatWithSales = (paymentMethod: string) => {
+    if (!selectedPlan) return;
+    const context: ChatContext = {
+      channel: 'sales',
+      challenge: `${selectedPlan.fullName} ($${selectedPlan.price})`,
+      paymentMethod,
+    };
+    setIsChallengeDetailsOpen(false);
+    if (user) {
+      setChatContext(context);
+      setIsChatOpen(true);
+    } else {
+      setPendingSalesContext(context);
+      setIsRegisterOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    if (user && pendingSalesContext) {
+      setChatContext(pendingSalesContext);
+      setPendingSalesContext(null);
+      setIsChatOpen(true);
+    }
+  }, [user, pendingSalesContext]);
 
   // Do not render customer-facing UI until Supabase and server-side role checks finish.
   if (!authReady) {
@@ -129,7 +172,7 @@ export default function App() {
           <MarketTicker />
         </div>
         <Hero onGetStartedClick={handleGetStartedClick} />
-        <Pricing onGetStartedClick={handleGetStartedClick} />
+        <Pricing onPlanStart={handlePlanStart} />
         <TradingObjectives />
         <Footer />
         <RegisterModal
@@ -146,6 +189,13 @@ export default function App() {
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
           userEmail={user?.email}
+          context={chatContext}
+        />
+        <ChallengeDetailsModal
+          isOpen={isChallengeDetailsOpen}
+          plan={selectedPlan}
+          onClose={() => setIsChallengeDetailsOpen(false)}
+          onChatWithSales={handleChatWithSales}
         />
       </div>
     </HelmetProvider>

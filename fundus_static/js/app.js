@@ -11,6 +11,10 @@
   let user = null;
   if (!sb) console.error('supabase-js failed to load (check your internet connection / CDN access)');
   const need = () => { if (!sb) { toast('Could not reach the auth service. Please refresh and try again.', 1); return true; } };
+  async function authHeaders() {
+    const { data: { session } } = await sb.auth.getSession();
+    return { ...HDR, Authorization: 'Bearer ' + (session?.access_token || C.SUPABASE_ANON_KEY) };
+  }
 
   function toast(msg, err) {
     const d = document.createElement('div');
@@ -104,7 +108,7 @@
   }
   async function fetchMsgs() {
     try {
-      const r = await fetch(`${API}/chat/messages/${encodeURIComponent(user.email)}`, { headers: HDR });
+      const r = await fetch(`${API}/chat/messages/${encodeURIComponent(user.email)}`, { headers: await authHeaders() });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json(); if (Array.isArray(d.messages)) { msgs = d.messages; drawChat(); }
     } catch (err) { console.error('[chat]', err); if (!msgs.length) $('#chat-msgs').insertAdjacentHTML('beforeend', '<div style="text-align:center;font-size:.75rem;color:#f87171">Could not connect to support. Please try again.</div>'); }
@@ -116,7 +120,7 @@
     const inp = $('#chat-input'), text = inp.value.trim(); if (!text || !user) return;
     inp.value = ''; msgs.push({ id: 'tmp', text, sender: 'user', timestamp: new Date().toISOString() }); drawChat();
     try {
-      const r = await fetch(`${API}/chat/send`, { method: 'POST', headers: HDR, body: JSON.stringify({ userEmail: user.email, text, sender: 'user' }) });
+      const r = await fetch(`${API}/chat/send`, { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ text }) });
       if (!r.ok) throw 0; fetchMsgs();
     } catch { toast('Failed to send message. Please try again.', 1); msgs = msgs.filter(m => m.id !== 'tmp'); drawChat(); }
   });

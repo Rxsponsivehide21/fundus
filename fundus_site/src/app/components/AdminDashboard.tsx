@@ -30,6 +30,12 @@ interface Message {
   text: string;
   sender: 'user' | 'agent';
   timestamp: string;
+  agentType?: 'admin' | 'ai';
+  context?: {
+    channel?: 'support' | 'sales';
+    challenge?: string;
+    paymentMethod?: string;
+  };
 }
 
 interface AdminDashboardProps {
@@ -48,7 +54,9 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
   const [error, setError] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const scroll = () => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  const scroll = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
   useEffect(scroll, [messages]);
 
   // Fetch last message for a session to determine pending status
@@ -148,6 +156,7 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
   const isPending = (email: string) => pendingSessions.has(email);
   const pendingCount = sessions.filter(isPending).length;
   const fmt = (ts: string) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const selectedContext = [...messages].reverse().find((message) => message.context)?.context;
 
   return (
     <div className="min-h-screen bg-zinc-950 flex flex-col">
@@ -294,6 +303,16 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
                   <div className="text-gray-500 text-xs">Customer conversation · {messages.length} messages</div>
                 </div>
               </div>
+              {selectedContext?.channel === 'sales' && (
+                <div
+                  className="px-5 py-3 text-xs text-gray-300"
+                  style={{ borderBottom: '1px solid rgba(255,255,255,.07)', background: 'rgba(220,38,38,.07)' }}
+                >
+                  <span className="text-red-400 font-semibold">Sales request</span>
+                  {selectedContext.challenge && <span> · {selectedContext.challenge}</span>}
+                  {selectedContext.paymentMethod && <span> · Preferred payment: {selectedContext.paymentMethod}</span>}
+                </div>
+              )}
 
               <div className="flex-1 overflow-y-auto p-5 space-y-3">
                 {messages.map((msg) => (
@@ -310,7 +329,11 @@ export function AdminDashboard({ onLogout }: AdminDashboardProps) {
                         {msg.text}
                       </div>
                       <div className={`text-xs text-gray-600 mt-1 ${msg.sender === 'agent' ? 'text-right' : 'text-left'}`}>
-                        {msg.sender === 'agent' ? 'You' : 'Customer'} · {fmt(msg.timestamp)}
+                        {msg.agentType === 'ai'
+                          ? 'Live AI'
+                          : msg.sender === 'agent'
+                            ? 'You'
+                            : 'Customer'} · {fmt(msg.timestamp)}
                       </div>
                     </div>
                   </div>
