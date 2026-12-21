@@ -1,13 +1,19 @@
+﻿# FundusEC
 
-# Fundus Limited Website
+The [dist](./dist/) directory is the editable website, not generated output.
+Serve it directly with a static HTTP server for local testing. No npm install,
+build, Node runtime or URL rewriting is required. The repository's
+[.cpanel.yml](../.cpanel.yml) copies its contents to public_html. For manual
+deployment upload only the contents of dist, including assets, not the repository.
 
-This is a code bundle for Fundus Limited Website. The original project is available on [Figma](https://www.figma.com/design/shVRX5IpoulMambOG9Ini9/Fundus-Limited-Website).
+- [index.html](./dist/index.html): customer site, dialogs and isolated admin view.
+- [styles.css](./dist/styles.css): responsive layout and animations.
+- [app.js](./dist/app.js): offers, authentication, role checks and chat.
+- [Supabase JS](./dist/assets/supabase.js): official 2.116.0 UMD browser bundle
+  ([MIT](./dist/assets/supabase-LICENSE.txt)). Only the public project URL and
+  publishable key belong in the browser.
 
-## Running the code
-
-Run `npm i` to install the dependencies.
-
-Run `npm run dev` to start the development server.
+Optional syntax check from this folder: `node --check dist/app.js`.
 
 ## Support inbox and admin access
 
@@ -25,7 +31,6 @@ Before publishing the new website:
    ```
 
 3. Deploy `supabase/functions/server/index.tsx` as the `make-server-3f69e9c8` Edge Function. The function requires the Supabase Auth JWT and checks admin grants for dashboard routes. Supabase's `SUPABASE_SERVICE_ROLE_KEY` must remain a server secret.
-4. Build and publish the Vite frontend to Namecheap using the existing cPanel deployment configuration.
+4. Set the Supabase Auth site URL and allowed redirect URLs to the published site, then publish the static files as described above.
 
-The static frontend build alone does not deploy the Edge Function or SQL migration; deploy both Supabase changes for chat and the admin dashboard to work securely.
-  
+Publishing the static frontend alone does not deploy the Edge Function or SQL migration; deploy both Supabase changes for chat and the admin dashboard to work securely.
